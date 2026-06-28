@@ -1,0 +1,92 @@
+# Python
+*.pyc
+__pycache__/
+*.pyo
+*.pyd
+env/
+ocr_env/
+rag_env/
+*.sqlite
+*.db
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# IDE / VSCode
+.vscode/
+
+
+# Python
+__pycache__/
+*.py[cod]
+*.log
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Environment Variables
+.env
+.env.*
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python Build
+build/
+dist/
+*.egg-info/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Documents
+docs_raw/
+docs_processed/
+
+# Vector Databases
+chroma/
+chroma_db/
+vectorstore/
+faiss_index/
+*.faiss
+
+# Databases
+*.db
+*.sqlite3
+
+# Models
+models/
+*.gguf
+*.bin
+*.pt
+*.pth
+*.onnx
+
+# OCR
+temp/
+tmp/
+
+# Poppler
+poppler-24.08.0/
