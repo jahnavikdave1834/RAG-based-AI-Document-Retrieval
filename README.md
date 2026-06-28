@@ -134,11 +134,13 @@ python rag_pipeline.py
 
 ## Contributors
 
+Jahnavi Dave — Research / Backend Development  
+https://github.com/jahnavikdave1834  
+
 Tanay Singh — AI / Backend Development  
 https://github.com/tanaysingh0312  
 
-Jahnavi Dave — Research / Backend Development  
-https://github.com/jahnavikdave1834  
+
 
 ---
 
