@@ -123,41 +123,6 @@ function App() {
   // --- API Interaction Functions (Memoized with useCallback for performance) ---
 
   /**
-   * Fetches the details of the currently authenticated user from the backend.
-   * This function is typically called after a successful login or when validating an existing token.
-   * @param {string} token - The JWT authentication token for the current user.
-   */
-  const fetchCurrentUser = useCallback(async (token) => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/users/me/`, {
-        method: 'GET', // Explicitly specify the GET HTTP method.
-        headers: {
-          'Content-Type': 'application/json', // Indicate that we expect JSON.
-          'Authorization': `Bearer ${token}`, // Include the JWT for authentication.
-        },
-      });
-
-      if (!response.ok) {
-        // If the HTTP response status is not OK (e.g., 401, 403, 500), throw an error.
-        const errorData = await response.json(); // Attempt to parse error details from response body.
-        throw new Error(errorData.detail || `HTTP error! Status: ${response.status} during user fetch.`);
-      }
-
-      const userData = await response.json(); // Parse the successful JSON response.
-      setUser(userData); // Update the global user state with the fetched data.
-      console.log("User profile successfully loaded:", userData.username, userData.role);
-      // After successfully loading the user profile, proceed to fetch their chat sessions.
-      await fetchSessions(userData.username, token);
-    } catch (error) {
-      console.error("Failed to fetch current user profile:", error);
-      localStorage.removeItem("token"); // Clear the token if fetching the user profile fails (e.g., invalid token).
-      setUser(null); // Reset user state to null.
-    } finally {
-      setIsLoadingAuth(false); // Ensure authentication loading state is reset.
-    }
-  }, [API_BASE_URL, fetchSessions]); // Dependencies: `API_BASE_URL` and `fetchSessions` (because it's called here).
-
-  /**
    * Fetches all chat sessions associated with a specific user from the backend.
    * @param {string} username - The username whose sessions are to be retrieved.
    * @param {string} token - The JWT authentication token.
@@ -202,6 +167,41 @@ function App() {
       setSessions([]); // Clear sessions on any error during fetching.
     }
   }, [API_BASE_URL, currentSessionId]); // Dependencies: `API_BASE_URL` and `currentSessionId` (to react to changes in selected session).
+
+  /**
+   * Fetches the details of the currently authenticated user from the backend.
+   * This function is typically called after a successful login or when validating an existing token.
+   * @param {string} token - The JWT authentication token for the current user.
+   */
+  const fetchCurrentUser = useCallback(async (token) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/users/me/`, {
+        method: 'GET', // Explicitly specify the GET HTTP method.
+        headers: {
+          'Content-Type': 'application/json', // Indicate that we expect JSON.
+          'Authorization': `Bearer ${token}`, // Include the JWT for authentication.
+        },
+      });
+
+      if (!response.ok) {
+        // If the HTTP response status is not OK (e.g., 401, 403, 500), throw an error.
+        const errorData = await response.json(); // Attempt to parse error details from response body.
+        throw new Error(errorData.detail || `HTTP error! Status: ${response.status} during user fetch.`);
+      }
+
+      const userData = await response.json(); // Parse the successful JSON response.
+      setUser(userData); // Update the global user state with the fetched data.
+      console.log("User profile successfully loaded:", userData.username, userData.role);
+      // After successfully loading the user profile, proceed to fetch their chat sessions.
+      await fetchSessions(userData.username, token);
+    } catch (error) {
+      console.error("Failed to fetch current user profile:", error);
+      localStorage.removeItem("token"); // Clear the token if fetching the user profile fails (e.g., invalid token).
+      setUser(null); // Reset user state to null.
+    } finally {
+      setIsLoadingAuth(false); // Ensure authentication loading state is reset.
+    }
+  }, [API_BASE_URL, fetchSessions]); // Dependencies: `API_BASE_URL` and `fetchSessions` (because it's called here).
 
   /**
    * Fetches the detailed message history for a specific chat session from the backend.
