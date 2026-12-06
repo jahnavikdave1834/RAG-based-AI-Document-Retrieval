@@ -634,6 +634,9 @@ PROCESSED_DOCS_FOLDER = os.path.join(BASE_DIR, 'docs_processed')
 CHROMA_DB_PATH = os.getenv("CHROMA_DB_PATH", os.path.join(BASE_DIR, "db", "chroma_db_final"))
 EMBEDDING_CACHE_DB_PATH = os.getenv('EMBEDDING_CACHE_DB_PATH', os.path.join(BASE_DIR, "db", "embedding_cache.db"))
 RERANK_CACHE_DB_PATH = os.getenv('RERANK_CACHE_DB_PATH', os.path.join(BASE_DIR, "db", "rerank_cache.db"))
+# The caches are opened at import time, before main.py creates db/, so make sure their folders exist.
+for _cache_path in (EMBEDDING_CACHE_DB_PATH, RERANK_CACHE_DB_PATH):
+    os.makedirs(os.path.dirname(_cache_path) or ".", exist_ok=True)
 
 COLLECTION_NAME = "pyrotech_docs"
 
@@ -1250,7 +1253,7 @@ def init_rag_system():
             response = requests.post(
                 OLLAMA_EMBED_API_URL, 
                 json={"model": EMBEDDING_MODEL_NAME, "prompt": "test embedding"},
-                timeout=10
+                timeout=120  # first call loads the model into memory, which can take well over 10s
             )
             response.raise_for_status()
             

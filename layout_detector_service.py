@@ -25,8 +25,12 @@ except ImportError:
 # Import unstructured libraries
 from unstructured.partition.auto import partition
 from unstructured.documents.elements import (
-    CompositeElement, NarrativeText, Title, List as UnstructuredList, Table, Image as UnstructuredImage, ElementMetadata, Text
+    CompositeElement, NarrativeText, Title, Table, Image as UnstructuredImage, ElementMetadata, Text
 )
+try:  # older unstructured versions
+    from unstructured.documents.elements import List as UnstructuredList
+except ImportError:  # newer versions only have ListItem
+    from unstructured.documents.elements import ListItem as UnstructuredList
 from unstructured.staging.base import elements_to_json # For structured output of elements
 from unstructured.partition.html import partition_html # NEW: Import partition_html for HTML files
 

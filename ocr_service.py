@@ -10,6 +10,12 @@ import logging
 import traceback
 from typing import List, Dict, Optional, Tuple, Any
 from pdf2image import convert_from_bytes
+# On Windows, PaddleOCR pulls in torch after Paddle has loaded its own DLLs, which fails
+# with "WinError 127 ... torch\lib\shm.dll". Loading torch first avoids the clash.
+try:
+    import torch  # noqa: F401
+except ImportError:
+    pass
 from paddleocr import PaddleOCR
 import re
 import yaml # Already imported, but noting its use for potential config
