@@ -161,7 +161,9 @@ class RerankerCache:
 
 
 # Initialize the embedding cache with a path in the same directory as the ChromaDB
-chroma_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db")
+# Use db/ (same folder as rag.py's caches). The repo has a placeholder *file* named "chroma_db",
+# so creating a folder with that name fails on Windows.
+chroma_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "db")
 os.makedirs(chroma_dir, exist_ok=True)
 
 # Initialize caches
@@ -434,13 +436,9 @@ try:
     from chromadb import PersistentClient # Import here to ensure it's available
     client = PersistentClient(path=CHROMA_DB_PATH)
     
-    # Attempt to delete the collection if it exists to ensure a clean slate
-    try:
-        client.delete_collection(name=COLLECTION_NAME)
-        logger.info(f"Existing collection '{COLLECTION_NAME}' deleted successfully.")
-    except Exception as e:
-        logger.warning(f"Could not delete existing collection '{COLLECTION_NAME}' (might not exist or permissions issue): {e}")
-    
+    # NOTE: this module is imported by the running backend during ingestion, so it must NOT delete the
+    # collection here (that wiped all ingested documents and left the backend holding a deleted collection).
+    # The standalone `python rag_ingest.py` run still does its own clean-slate delete in __main__.
     collection = client.get_or_create_collection(name=COLLECTION_NAME, embedding_function=embedding_function)
     logger.info(f"Connected to ChromaDB at '{CHROMA_DB_PATH}', collection: '{COLLECTION_NAME}'")
 except ImportError as ie:
@@ -978,174 +976,17 @@ def chunk_document_text(
         chunk_meta['power_consumption'] = power_consumption
         if product_name == "unknown_product" or not power_consumption:
             logger.warning(f"[Metadata Enforcement] Could not reliably extract product_name or power_consumption from filename '{filename}'. Parsed values: product_name='{product_name}', power_consumption='{power_consumption}'. Chunk content snippet: '{chunk_content[:60]}...'")
+        # This guarantees these fields are always present and correct, regardless of LLM or upstream metadata.
 
-# --- Per-chunk metadata extraction ---
-from rag_utils import extract_metadata_with_llm
-existing_hashes = set()
-for chunk in chunks_to_process:
-    chunk_text = chunk['content']
-    try:
-        chunk_metadata = extract_metadata_with_llm(chunk_text)
-    except Exception as e:
-        logger.error(f"Metadata extraction failed for chunk: {e}")
-        chunk_metadata = {}
-    chunk_hash = hashlib.sha256(chunk_text.encode('utf-8')).hexdigest()
-    if chunk_hash in existing_hashes:
-        logger.info(f"Duplicate chunk skipped: {chunk_hash}")
-        continue
-    existing_hashes.add(chunk_hash)
-    processed_chunks_with_metadata.append({'content': chunk_text, 'metadata': chunk_metadata})
+        # Add chunk_id, chunk_length, chunk_hash
+        chunk_meta["chunk_id"] = str(uuid.uuid4())
+        chunk_meta["chunk_length"] = len(chunk_content)
+        chunk_meta["chunk_hash"] = hashlib.md5(chunk_content.encode('utf-8')).hexdigest()
 
-# Patterns for section headers and markdown tables (used for metadata tagging, not splitting here)
-section_headers_pattern = r'(?i)^(TECHNICAL\s+SPECIFICATIONS?|PRODUCT\s+SPECIFICATIONS?|FEATURES|APPLICATION|ELECTRICAL\s+CHARACTERISTICS|LAMP\s+CHARACTERISTICS|DIMENSIONS|INSTALLATION|MAINTENANCE|WORKING\s+HOURS|LEAVE/HOLIDAYS|STATUTORY\s+BENEFITS|EMPLOYEE\s+BENEFITS|HEALTH\s+&\s+SAFETY|DISCIPLINE\s+POLICY|GENERAL\s+RULES|RETIREMENT|TERMINATION|ABOUT\s+US|OUR\s+QUALITY|PRODUCT\s+OVERVIEW|TECHNICAL\s+HIGHLIGHTS)$'
-markdown_table_pattern = r'(?m)(^\|.+\|$\n^\|[ :\-|=]+\|$\n(?:^\|.+\|$\n?)+)' # Matches full markdown table structure, added (?m) for multiline
+        processed_chunks_with_metadata.append({'content': chunk_content, 'metadata': chunk_meta})
+        logger.debug(f"Added chunk (len: {len(chunk_content)}, type: {original_element_type}, section: {section_type}): {chunk_content[:100]}...")
 
-# Noise Filtering patterns (used for filtering chunks, not splitting)
-known_noise_patterns = [
-    r"(?i)^more$", r"(?i)^home$", r"(?i)^services$", r"(?i)^portfolio$", r"(?i)^team$", r"(?i)^blog$", r"(?i)^gallery$", r"(?i)career$", r"(?i)contact us$", r"(?i)subscribe to our newsletter.*", r"(?i)certificats$", r"(?i)achievements$", r"(?i)useful\s+links", r"(?i)our\s+infrastructure", r"(?i)our\s+exhibitions", r"(?i)company\s+background", r"(?i)about\s+us", r"(?i)industrial\s*\|\s*lighting\s*\|\s*medical\s*\|\s*products\s*\|\s*covid\s*\|\s*products\s*\|\s*our\s*\|\s*newsletter", # Specific observed noise
-    r"(?i)plug\s*sensors\s*pir\s*occupancy\s*sensor\s*covid\s*products\s*hand\s*held\s*sanitizer.*", # Specific observed noise
-    r"(?i)led\s*decorative\s*post\s*of\s*lantern\s*industrial\s*lighting.*", # Specific observed noise
-    r"(?i)solar\s*street\s*light\s*solar\s*garden\s*light\s*solar\s*flood\s*light.*", # Another observed noise pattern
-    r"(?i)led\s*street\s*light\s*led\s*flood\s*light\s*led\s*high\s*bay\s*light.*", # Another observed noise pattern
-    r"(?i)product\s*category\s*.*", # General product category headers that are often just noise
-    r"(?i)parameter\s*\|\s*value\s*\|\s*---\s*\|\s*---", # Common table header noise
-    r"(?i)more\s*details\s*here", r"(?i)click\s*to\s*view", r"(?i)learn\s*more", # Call to action phrases
-    r"(?i)all\s*rights\s*reserved", r"(?i)privacy\s*policy", r"(?i)terms\s*of\s*service" # Footer/legal text
-]
-
-# Set chunking thresholds based on file type
-is_md_table_doc = is_markdown_table_doc(filename)
-current_min_chars = min_chars_per_chunk
-current_min_alphanum_ratio = MIN_ALPHANUM_RATIO
-if is_md_table_doc:
-    current_min_chars = 20
-    current_min_alphanum_ratio = 0.2
-
-for chunk_info in processed_chunks_with_metadata:
-    chunk_content = chunk_info['content'].strip()
-    original_element_type = chunk_info.get('original_element_type', 'Text')
-
-    if not chunk_content:
-        continue
-
-    alphanum_ratio = calculate_alphanum_ratio(chunk_content)
-    is_noise = False
-    for pattern in known_noise_patterns:
-        if re.search(pattern, chunk_content, re.IGNORECASE):
-            is_noise = True
-            break
-
-    # Apply filtering criteria: Don't filter out crucial element types or chunks with critical phrases
-    if (is_noise or len(chunk_content) < current_min_chars or alphanum_ratio < current_min_alphanum_ratio) and \
-       not contains_critical_phrase(chunk_content) and \
-       original_element_type not in ["Title", "Table", "ListItem", "NarrativeText"]: # Added NarrativeText for general content
-        logger.debug(f"Rejected chunk due to noise/length/alphanum (noise: {is_noise}, len: {len(chunk_content)}, ratio: {alphanum_ratio:.2f}, type: {original_element_type}): {chunk_content[:100]}...")
-        continue
-
-    chunk_meta = dict(metadata) if metadata else {}
-    chunk_meta["original_element_type"] = original_element_type
-
-    # --- Smarter Section Type Assignment for Individual Chunks ---
-    # This logic is applied *per chunk* after semantic chunking.
-    chunk_lower = chunk_content.lower()
-    section_type = "general"
-
-    # Check for section headers (if the chunk itself is a header)
-    header_match = re.fullmatch(section_headers_pattern, chunk_content, re.IGNORECASE)
-    if header_match:
-        detected_header = header_match.group(1).lower().replace(' ', '_').replace('/', '_and_')
-        if detected_header in ["technical_specifications", "product_specifications", "technical_highlights"]:
-            section_type = "technical_specifications"
-        elif detected_header in ["features"]:
-            section_type = "features"
-        elif detected_header in ["application"]:
-            section_type = "application"
-        elif detected_header in ["leave_holidays", "leave_and_holidays"]:
-            section_type = "hr_leaves_holidays"
-        elif detected_header in ["health_safety", "health_and_safety"]:
-            section_type = "hr_health_safety"
-        else:
-            section_type = detected_header # Use the detected header as section type
-        logger.debug(f"Chunk identified as section header: {section_type}")
-
-    # Check for markdown tables
-    elif re.match(markdown_table_pattern, chunk_content, flags=re.DOTALL | re.MULTILINE):
-        section_type = 'table'
-        # Further refine table section type based on content
-        if any(phrase in chunk_lower for phrase in ["voltage", "wattage", "power consumption", "ip rating", "cct", "cri", "luminous efficacy", "dimensions", "technical", "specifications"]):
-            section_type = 'technical_specifications'
-        elif "features" in chunk_lower:
-            section_type = 'features'
-        elif "application" in chunk_lower:
-            section_type = 'application'
-        elif "ordering code" in chunk_lower:
-            section_type = 'ordering'
-        
-        # Extract column names for table chunks if applicable
-        table_rows = chunk_content.strip().split('\n')
-        if len(table_rows) >= 2 and table_rows[0].strip().startswith('|') and re.match(r'^\|[ :\-|=]+\|$', table_rows[1].strip()):
-            headers = [h.strip() for h in table_rows[0].strip('|').split('|')]
-            if headers:
-                chunk_meta['table_column_names'] = headers
-        logger.debug(f"Chunk identified as markdown table: {section_type}")
-
-    elif original_element_type == "Table": # For Unstructured Table elements
-        section_type = 'table'
-        # Attempt to infer more specific table type from content
-        if any(phrase in chunk_lower for phrase in ["voltage", "wattage", "power consumption", "ip rating", "cct", "cri", "luminous efficacy", "dimensions", "technical", "specifications"]):
-            section_type = 'technical_specifications'
-        elif "features" in chunk_lower:
-            section_type = 'features'
-        elif "application" in chunk_lower:
-            section_type = 'application'
-        elif "ordering code" in chunk_lower:
-            section_type = 'ordering'
-        logger.debug(f"Chunk identified as Unstructured Table element: {section_type}")
-
-    elif original_element_type == "ListItem":
-        section_type = "list_item"
-        if any(phrase in chunk_lower for phrase in ["feature", "highlight", "spec", "parameter"]):
-            section_type = "features" # Tag list items that look like features
-        logger.debug(f"Chunk identified as ListItem: {section_type}")
-
-    elif original_element_type == "Title":
-        section_type = "title"
-        # If title looks like a product name, add it to metadata
-        inferred_product = infer_product_name(chunk_content, filename)
-        if inferred_product and inferred_product != "unknown_product":
-            chunk_meta["product_name"] = inferred_product
-            chunk_meta["document_title"] = chunk_content # Store the actual title
-        logger.debug(f"Chunk identified as Title: {section_type}")
-    
-    # Add the determined section_type to the chunk's metadata
-    chunk_meta['section_type'] = section_type
-
-    # --- ENFORCE product_name and power_consumption for every chunk (from filename) ---
-    product_name, power_consumption = extract_product_name_and_power_from_filename(filename)
-    # Robust normalization
-    if product_name:
-        product_name = product_name.strip().title()
-    else:
-        product_name = "unknown_product"
-    if power_consumption:
-        power_consumption = power_consumption.strip().upper()
-    else:
-        power_consumption = None
-    chunk_meta['product_name'] = product_name
-    chunk_meta['power_consumption'] = power_consumption
-    if product_name == "unknown_product" or not power_consumption:
-        logger.warning(f"[Metadata Enforcement] Could not reliably extract product_name or power_consumption from filename '{filename}'. Parsed values: product_name='{product_name}', power_consumption='{power_consumption}'. Chunk content snippet: '{chunk_content[:60]}...'")
-    # This guarantees these fields are always present and correct, regardless of LLM or upstream metadata.
-
-    # Add chunk_id, chunk_length, chunk_hash
-    chunk_meta["chunk_id"] = str(uuid.uuid4())
-    chunk_meta["chunk_length"] = len(chunk_content)
-    chunk_meta["chunk_hash"] = hashlib.md5(chunk_content.encode('utf-8')).hexdigest()
-
-    processed_chunks_with_metadata.append({'content': chunk_content, 'metadata': chunk_meta})
-    logger.debug(f"Added chunk (len: {len(chunk_content)}, type: {original_element_type}, section: {section_type}): {chunk_content[:100]}...")
-
-return processed_chunks_with_metadata
+    return processed_chunks_with_metadata
 
 
 def _process_single_document_for_ingestion(file_path: str, filename: str, file_extension: str, username: str) -> str:

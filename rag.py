@@ -2635,9 +2635,12 @@ def chunk_document_text(
     
     section_headers_pattern = r'(?i)\n(TECHNICAL\s+SPECIFICATIONS?|PRODUCT\s+SPECIFICATIONS?|FEATURES|APPLICATION|ELECTRICAL\s+CHARACTERISTICS|LAMP\s+CHARACTERISTICS|DIMENSIONS|INSTALLATION|MAINTENANCE|WORKING\s+HOURS|LEAVE/HOLIDAYS|STATUTORY\s+BENEFITS|EMPLOYEE\s+BENEFITS|HEALTH\s+&\s+SAFETY|DISCIPLINE\s+POLICY|GENERAL\s+RULES|RETIREMENT|TERMINATION|ABOUT\s+US|OUR\s+QUALITY|PRODUCT\s+OVERVIEW|TECHNICAL\s+HIGHLIGHTS)\n'
     markdown_table_pattern = r'(^\|.+\|$\n^\|[ :\-|=]+\|$\n(?:^\|.+\|$\n?)+)'
-    split_pattern = r'(' + markdown_table_pattern + r'|' + section_headers_pattern + r'|\n{2,})'
+    # Python 3.11+ rejects an inline (?i) that is not at the very start of the combined pattern,
+    # so strip it from the embedded header pattern and pass IGNORECASE as a flag instead.
+    _headers_no_inline_flag = section_headers_pattern[4:] if section_headers_pattern.startswith('(?i)') else section_headers_pattern
+    split_pattern = r'(' + markdown_table_pattern + r'|' + _headers_no_inline_flag + r'|\n{2,})'
     
-    parts = re.split(split_pattern, cleaned_text_content, flags=re.DOTALL | re.MULTILINE)
+    parts = re.split(split_pattern, cleaned_text_content, flags=re.DOTALL | re.MULTILINE | re.IGNORECASE)
     
     current_buffer = []
     current_buffer_len = 0
@@ -3309,7 +3312,11 @@ def rerank_documents(query: str, documents: List[Dict], all_retrieved_embeddings
 
     # Filter primary reranked docs by threshold
     filtered_primary_reranked_docs = [doc for doc in primary_reranked_docs_with_scores if doc["score"] >= MIN_RERANK_SCORE_THRESHOLD]
-    
+    if primary_reranked_docs_with_scores:
+        logger.info("Primary rerank top scores (raw logits): " + ", ".join(
+            f"{d['score']:.2f} [{d['metadata'].get('source_file_name', '?')}]"
+            for d in primary_reranked_docs_with_scores[:5]))
+
     # Select top N for secondary reranking
     docs_for_secondary_reranking = filtered_primary_reranked_docs[:NUM_DOCS_FOR_SECOND_RERANK]
     logger.info(f"Selected {len(docs_for_secondary_reranking)} documents for secondary reranking.")
@@ -3375,7 +3382,9 @@ def rerank_documents(query: str, documents: List[Dict], all_retrieved_embeddings
         final_reranked_docs = secondary_reranked_docs_with_scores
     else:
         logger.info("Secondary reranker not available or no documents for secondary reranking. Using primary reranked documents as final.")
-        final_reranked_docs = filtered_primary_reranked_docs
+        # Keep the full ranked list so the soft-limit below can still fall back to the best doc
+        # when nothing clears the threshold.
+        final_reranked_docs = filtered_primary_reranked_docs or primary_reranked_docs_with_scores
 
     # Apply soft-filtering after final reranking
     filtered_final_reranked_docs = [doc for doc in final_reranked_docs if doc["score"] >= MIN_RERANK_SCORE_THRESHOLD]
@@ -3693,7 +3702,7 @@ def retrieve_context_from_vector_db(
 
     # --- Diagnostic Logging: Enumerate unique 'user' and 'section_type' values ---
     try:
-        user_ids = collection.get(include=["metadatas"])["metadatas"][0]
+        user_ids = collection.get(include=["metadatas"])["metadatas"]  # all records (was [0]: only the first record's keys)
         unique_users = set()
         unique_section_types = set()
         for meta in user_ids:
@@ -3714,6 +3723,9 @@ def retrieve_context_from_vector_db(
         logger.info(f"[RAG] Dynamically detected valid users for filtering: {valid_users}")
     except Exception as e:
         logger.warning(f"[RAG] Could not enumerate valid users for filtering: {e}")
+        valid_users = [current_username, "company_data"]
+    # ChromaDB rejects {"$in": []}; an empty collection (nothing ingested yet) would otherwise crash chat.
+    if not valid_users:
         valid_users = [current_username, "company_data"]
 
     # Apply section_type filter for initial broad search if query is technical
@@ -3740,7 +3752,8 @@ def retrieve_context_from_vector_db(
             matching_ids_relaxed = collection.get(where=relaxed_user_where)["ids"]
             logger.info(f"Docs matching relaxed user filter: {len(matching_ids_relaxed)}")
             if matching_ids_relaxed:
-                # Use relaxed filter for retrieval
+                # Use relaxed filter for retrieval (and for the hybrid/semantic search below)
+                final_where_clause = relaxed_user_where
                 docs_relaxed = collection.get(ids=matching_ids_relaxed, include=["documents", "metadatas"])
                 # Format docs_relaxed into initial_retrieved_docs format
                 initial_retrieved_docs = []
@@ -3749,6 +3762,9 @@ def retrieve_context_from_vector_db(
                     initial_retrieved_docs.append({"content": doc, "metadata": meta})
             else:
                 logger.warning("No docs matched relaxed filter. Will fallback to top-N semantic docs.")
+                # No filter matched anything, so search the whole collection below instead of
+                # re-running the strict filter that is known to return nothing.
+                final_where_clause = None
                 # Fallback: get top-N semantic docs (no filter)
                 semantic_results = collection.query(
                     query_embeddings=[query_embedding],
@@ -4006,7 +4022,9 @@ def retrieve_context_from_vector_db(
         final_docs_for_reranking = filtered_docs 
 
         # Optional: Apply MMR on the filtered set if desired, using embeddings_for_reranking
-        if use_mmr and len(final_docs_for_reranking) > rerank_top_n:
+        # Only diversify when the pool is clearly larger than what the reranker can handle;
+        # on small pools MMR just drops relevant chunks before the reranker ever sees them.
+        if use_mmr and len(final_docs_for_reranking) > 2 * rerank_top_n:
             if callable(maximal_marginal_relevance):
                 logger.info(f"Applying ChromaDB's built-in MMR for diversity on filtered docs (factor: {MMR_DIVERSITY_FACTOR})...",
                             extra={"mmr_diversity_factor_value": MMR_DIVERSITY_FACTOR})
@@ -4423,6 +4441,7 @@ def _process_single_document_for_ingestion(file_path: str, filename: str, file_e
     logger.info(f"Processing document for storage: '{filename}' by user: '{username}'", extra={"doc_filename_log": filename, "ingestion_user": username})
     text_content = ""
     elements = []
+    extracted_metadata = {}  # filled below; only the "TECHNICAL SPECIFICATIONS" .txt path set it before
     try:
         # Text extraction logic remains the same...
         if file_extension == ".txt":
@@ -4614,6 +4633,8 @@ def _process_single_document_for_ingestion(file_path: str, filename: str, file_e
         
         final_chunks, final_embeddings, final_metadatas, final_ids = [], [], [], []
         skipped_count = 0
+        # Provisional ids for the filter loop below (they are regenerated after filtering).
+        ids = [f"{extracted_metadata.get('source_file_name', filename)}::chunk_{i}" for i in range(len(chunks))]
 
         for chunk, embedding, meta, chunk_id in zip(chunks, chunk_embeddings, metadatas, ids):
             # 1. First, check for essential fields before any processing
@@ -4630,6 +4651,9 @@ def _process_single_document_for_ingestion(file_path: str, filename: str, file_e
 
             # 4. Flatten the final, clean metadata
             processed_meta = flatten_metadata(sanitized_meta)
+            # Retrieval filters on "user"; only one ingestion path set it, so chunks from the other
+            # path (e.g. plain .txt without a TECHNICAL SPECIFICATIONS header) were never found.
+            processed_meta["user"] = username
 
             final_chunks.append(chunk)
             final_embeddings.append(embedding)

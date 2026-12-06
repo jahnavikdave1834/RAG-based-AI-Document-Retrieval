@@ -851,6 +851,25 @@ async def chat_with_rag(chat_request: ChatRequest, current_user: User = Depends(
 async def list_sessions(current_user: User = Depends(get_current_user)):
     return auth.get_user_chat_sessions(current_user.username)
 
+# Must be registered before /api/sessions/{session_id}, or "active" is treated as a session id.
+@app.get("/api/sessions/active", response_model=Dict[str, int], summary="Get count of active sessions (Admin Only)")
+async def get_active_sessions_count(admin_user: User = Depends(get_current_admin_user)):
+    try:
+        # Define "active" as sessions with messages in the last 24 hours
+        time_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
+        count = 0
+        with sqlite3.connect(auth.CHAT_LOGS_DB) as conn:
+            cursor = conn.execute(
+                "SELECT COUNT(DISTINCT session_id) FROM chat_message_logs WHERE timestamp >= ?",
+                (time_threshold.isoformat(),)
+            )
+            count = cursor.fetchone()[0]
+        return {"count": count}
+    except Exception as e:
+        logger.error(f"Error getting active sessions count: {e}", extra={"error_detail": str(e)}) # Changed key
+        raise HTTPException(status_code=500, detail=f"Failed to get active sessions count: {e}")
+
+
 @app.get("/api/sessions/{session_id}", response_model=SessionMessages, summary="Get full chat history for a specific session")
 async def get_session_history(session_id: str, current_user: User = Depends(get_current_user)):
     messages_from_db = auth.get_chat_messages_for_session(current_user.username, session_id)
@@ -974,22 +993,6 @@ async def get_api_calls_today(admin_user: User = Depends(get_current_admin_user)
         logger.error(f"Error getting API calls today: {e}", extra={"error_detail": str(e)}) # Changed key
         raise HTTPException(status_code=500, detail=f"Failed to get API calls today: {e}")
 
-@app.get("/api/sessions/active", response_model=Dict[str, int], summary="Get count of active sessions (Admin Only)")
-async def get_active_sessions_count(admin_user: User = Depends(get_current_admin_user)):
-    try:
-        # Define "active" as sessions with messages in the last 24 hours
-        time_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
-        count = 0
-        with sqlite3.connect(auth.CHAT_LOGS_DB) as conn:
-            cursor = conn.execute(
-                "SELECT COUNT(DISTINCT session_id) FROM chat_message_logs WHERE timestamp >= ?",
-                (time_threshold.isoformat(),)
-            )
-            count = cursor.fetchone()[0]
-        return {"count": count}
-    except Exception as e:
-        logger.error(f"Error getting active sessions count: {e}", extra={"error_detail": str(e)}) # Changed key
-        raise HTTPException(status_code=500, detail=f"Failed to get active sessions count: {e}")
 
 
 # ==============================================================================
