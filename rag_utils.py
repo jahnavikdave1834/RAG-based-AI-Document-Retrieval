@@ -62,8 +62,8 @@ def extract_metadata_with_llm(text, chat_history=None, llm_call_fn=None):
     from unified_metadata_prompt import build_unified_metadata_prompt
     from rag_llm_json_utils import safe_parse_llm_json_response
     if llm_call_fn is None:
-        from .rag import ask_llm_model_mistral  # fallback to local import if not provided
-        llm_call_fn = ask_llm_model_mistral
+        from rag import ask_llm_model_phi3  # uses the configured OLLAMA_MODEL_NAME
+        llm_call_fn = ask_llm_model_phi3
     prompt = build_unified_metadata_prompt(query=text, chat_history=chat_history or "")
     prompt += "\n\nRespond ONLY in compact JSON format. Do not include any explanatory text or markdown formatting."
     llm_response = llm_call_fn(prompt)
