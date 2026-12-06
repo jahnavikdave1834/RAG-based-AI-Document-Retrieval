@@ -47,7 +47,10 @@ import shutil
 # POPPLER_BIN_PATH env var wins; otherwise use whatever pdftoppm is on PATH (works on Windows and Linux).
 # None lets pdf2image search PATH itself.
 _pdftoppm_on_path = shutil.which("pdftoppm")
-POPPLER_PATH = os.getenv("POPPLER_BIN_PATH") or (os.path.dirname(_pdftoppm_on_path) if _pdftoppm_on_path else None)
+_BUNDLED_POPPLER = os.path.join(BASE_DIR, "poppler-24.08.0", "Library", "bin")
+POPPLER_PATH = (os.getenv("POPPLER_BIN_PATH")
+                or (os.path.dirname(_pdftoppm_on_path) if _pdftoppm_on_path else None)
+                or (_BUNDLED_POPPLER if os.path.isdir(_BUNDLED_POPPLER) else None))
 if not POPPLER_PATH or not any(os.path.exists(os.path.join(POPPLER_PATH, n)) for n in ("pdftoppm", "pdftoppm.exe")):
     logger.critical(f"Poppler binary path '{POPPLER_PATH}' not found or does not contain pdftoppm. PDF processing WILL FAIL.",
                    extra={"poppler_path": POPPLER_PATH, "event": "poppler_path_critical"})

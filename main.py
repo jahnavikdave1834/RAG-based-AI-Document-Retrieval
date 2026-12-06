@@ -107,6 +107,9 @@ if poppler_exec:
 elif os.getenv("POPPLER_BIN_PATH"):
     POPPLER_BIN_PATH_DETECTED = os.getenv("POPPLER_BIN_PATH")
     logger.info(f"Using POPPLER_BIN_PATH from environment: {POPPLER_BIN_PATH_DETECTED}")
+elif os.path.isdir(os.path.join(BASE_DIR, "poppler-24.08.0", "Library", "bin")):
+    POPPLER_BIN_PATH_DETECTED = os.path.join(BASE_DIR, "poppler-24.08.0", "Library", "bin")
+    logger.info(f"Using bundled Poppler: {POPPLER_BIN_PATH_DETECTED}")
 else:
     logger.warning("Poppler not found on PATH and POPPLER_BIN_PATH not set. PDF processing may fail.")
 

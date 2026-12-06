@@ -42,7 +42,12 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 # --- Configuration ---
-POPPLER_PATH = os.getenv("POPPLER_BIN_PATH")  # optional; None means pdf2image/unstructured search PATH
+_BUNDLED_POPPLER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "poppler-24.08.0", "Library", "bin")
+POPPLER_PATH = os.getenv("POPPLER_BIN_PATH") or (_BUNDLED_POPPLER if os.path.isdir(_BUNDLED_POPPLER) else None)
+# Unstructured/pdf2image only look on PATH, so expose the Poppler folder there.
+if POPPLER_PATH and POPPLER_PATH not in os.environ.get("PATH", ""):
+    os.environ["PATH"] = POPPLER_PATH + os.pathsep + os.environ.get("PATH", "")
+logger.info(f"Poppler path: {POPPLER_PATH or 'not set (relying on system PATH)'}")
 
 app = FastAPI(
     title="Pyrotech Unstructured Layout/Table Detector Microservice",
