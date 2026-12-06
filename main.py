@@ -55,7 +55,7 @@ STATIC_DOCS_SERVE_DIR = os.path.join(PROCESSED_DOCS_FOLDER, 'static_serve')
 RAW_DOCS_ARCHIVE_FOLDER = os.path.join(INPUT_RAW_DOCS_FOLDER, 'processed_archive')
 
 # --- Frontend Integration Paths ---
-FRONTEND_PROJECT_ROOT = os.path.join(BASE_DIR, "pyrotech-ai-ui")
+FRONTEND_PROJECT_ROOT = os.getenv("FRONTEND_PROJECT_ROOT", os.path.join(BASE_DIR, "frontend"))
 FRONTEND_DIST_DIR = os.path.join(FRONTEND_PROJECT_ROOT, "dist")
 
 # Ensure directories exist
@@ -104,11 +104,14 @@ poppler_exec = shutil.which("pdftocairo")
 if poppler_exec:
     POPPLER_BIN_PATH_DETECTED = os.path.dirname(poppler_exec)
     logger.info(f"Poppler binary path detected in system PATH: {POPPLER_BIN_PATH_DETECTED}")
+elif os.getenv("POPPLER_BIN_PATH"):
+    POPPLER_BIN_PATH_DETECTED = os.getenv("POPPLER_BIN_PATH")
+    logger.info(f"Using POPPLER_BIN_PATH from environment: {POPPLER_BIN_PATH_DETECTED}")
 else:
-    POPPLER_BIN_PATH_DETECTED = "/usr/bin" # Default for WSL/Linux common path
-    logger.info(f"Poppler binary path not detected, defaulting to common path: {POPPLER_BIN_PATH_DETECTED}")
+    logger.warning("Poppler not found on PATH and POPPLER_BIN_PATH not set. PDF processing may fail.")
 
-os.environ["POPPLER_BIN_PATH"] = POPPLER_BIN_PATH_DETECTED
+if POPPLER_BIN_PATH_DETECTED:
+    os.environ["POPPLER_BIN_PATH"] = POPPLER_BIN_PATH_DETECTED
 if POPPLER_BIN_PATH_DETECTED and POPPLER_BIN_PATH_DETECTED not in os.environ["PATH"]:
     os.environ["PATH"] += os.pathsep + POPPLER_BIN_PATH_DETECTED
 

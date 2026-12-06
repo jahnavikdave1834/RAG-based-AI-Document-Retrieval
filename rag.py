@@ -631,7 +631,7 @@ def _process_json_for_html_tables(data: Any) -> Any:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INPUT_RAW_DOCS_FOLDER = os.path.join(BASE_DIR, 'docs_raw')
 PROCESSED_DOCS_FOLDER = os.path.join(BASE_DIR, 'docs_processed')
-CHROMA_DB_PATH = "/mnt/c/Users/ASUS/pyrotech/db/chroma_db_final"
+CHROMA_DB_PATH = os.getenv("CHROMA_DB_PATH", os.path.join(BASE_DIR, "db", "chroma_db_final"))
 EMBEDDING_CACHE_DB_PATH = os.getenv('EMBEDDING_CACHE_DB_PATH', os.path.join(BASE_DIR, "db", "embedding_cache.db"))
 RERANK_CACHE_DB_PATH = os.getenv('RERANK_CACHE_DB_PATH', os.path.join(BASE_DIR, "db", "rerank_cache.db"))
 

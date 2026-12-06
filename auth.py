@@ -13,7 +13,7 @@ from jose import jwt, JWTError
 # ====== CONFIGURATION SETTINGS (Shared/Adjusted) ======
 # ==============================================================================
 # Database paths relative to where the FastAPI app will be run (e.g., from pyrotech_fastapi_rag directory)
-DB_DIR = "db" # This will be C:\Users\PTPLAI\chatbot-env\db
+DB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "db")  # same folder main.py uses, regardless of cwd
 USERS_DB = os.path.join(DB_DIR, "users.db")
 CHAT_LOGS_DB = os.path.join(DB_DIR, "chat_logs.db")
 

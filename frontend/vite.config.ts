@@ -8,6 +8,11 @@ export default defineConfig(({ mode }) => ({
   server: {
     host: "::",
     port: 8080,
+    // In dev, forward API calls to the FastAPI backend (main.py on :8000).
+    proxy: {
+      "/api": "http://localhost:8000",
+      "/static_docs": "http://localhost:8000",
+    },
   },
   plugins: [
     react(),

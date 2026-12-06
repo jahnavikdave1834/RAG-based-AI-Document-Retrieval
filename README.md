@@ -105,20 +105,40 @@ Document Sources → OCR & Layout Detection → Semantic Chunking → Embeddings
 
 ## Running the System
 
+### Prerequisites
+- Python 3.10 or 3.11
+- [Ollama](https://ollama.com) with the models pulled:
+  `ollama pull mistral`, `ollama pull phi3`, `ollama pull nomic-embed-text`
+- Poppler on `PATH` (or set `POPPLER_BIN_PATH` to its `bin` folder)
+- Node.js (to build the frontend)
+- Redis (optional, used for caching)
+
 ### Install dependencies
 ```
 pip install -r requirements.txt
+python -m spacy download en_core_web_sm
 ```
 
-### Start API
+### Build the frontend
 ```
-uvicorn main:app --reload
+cd frontend
+npm install
+npm run build
 ```
 
-### Run pipeline
+### Start the services (each in its own terminal)
 ```
-python rag_pipeline.py
+uvicorn ocr_service:app --port 8001
+uvicorn layout_detector_service:app --port 8002
+python main.py            # requires JWT_SECRET_KEY to be set
 ```
+
+Open http://localhost:8000 and log in as `admin` (default password is set in `main.py`; change it).
+Upload documents, click **Ingest**, then ask questions.
+
+For frontend development, run `npm run dev` in `frontend/` (port 8080); `/api` is proxied to port 8000.
+
+`rag_pipeline.py` is a standalone legacy LangChain/FAISS prototype and is not used by the app.
 
 ---
 

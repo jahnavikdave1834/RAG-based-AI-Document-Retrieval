@@ -38,7 +38,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 # --- Configuration ---
-POPPLER_PATH = os.getenv("POPPLER_BIN_PATH", "/usr/bin") 
+POPPLER_PATH = os.getenv("POPPLER_BIN_PATH")  # optional; None means pdf2image/unstructured search PATH
 
 app = FastAPI(
     title="Pyrotech Unstructured Layout/Table Detector Microservice",
@@ -366,7 +366,6 @@ async def detect_layout(file: UploadFile = File(...)):
                 "metadata": {"source_filename": file.filename, "extracted_count": len(current_key_value_group), "confidence": estimate_table_confidence(custom_table_md)}
             }
             detected_blocks_output.append(custom_table_block_info)
-<<<<<<< HEAD
             logger.info(f"Formatted remaining {len(current_key_value_group)} key-value pairs into a custom table at end of document.",
                         extra={"doc_filename": file.filename, "num_key_value_pairs": len(current_key_value_group)})
 
@@ -396,37 +395,6 @@ async def detect_layout(file: UploadFile = File(...)):
         logger.info(f"Extracted {len(extracted_structured_tables)} markdown tables (including custom specs) and 0 structured tables.",
                     extra={"doc_filename": file.filename, "num_markdown_tables": len(extracted_structured_tables), "num_structured_tables": 0})
 
-=======
-            logger.info(f"Formatted remaining {len(current_key_value_group)} key-value pairs into a custom table at end of document.",
-                        extra={"doc_filename": file.filename, "num_key_value_pairs": len(current_key_value_group)})
-
-        try:
-            # Post-process detected blocks for merging and cleanup, and ensure clean JSON blocks
-            final_blocks = structure_normalizer(detected_blocks_output)
-        except Exception as e:
-            logger.error(f"Normalization failed: {e}", extra={"error_detail": str(e)})
-            final_blocks = []  # fallback to empty list if structure_normalizer fails
-        
-        # Re-generate full_document_text_parts and extracted_structured_tables from normalized blocks
-        full_document_text_parts = [block["content"] for block in final_blocks if block["content"] and block["type"] != "image"]
-        extracted_structured_tables = [block["content"] for block in final_blocks if block["type"] in ["table", "custom_key_value_table"] and block["content"]]
-
-        # Combine all non-image text for a full document text output
-        extracted_full_text = "\n\n".join(full_document_text_parts).strip()
-        
-        # Optional Safety Check (Defensive Code) - ensure final_blocks is defined
-        if "final_blocks" not in locals():
-            final_blocks = []
-
-        end_time = time.perf_counter() # End performance tracking
-        duration = end_time - start_time
-
-        logger.info(f"Layout detection completed for '{file.filename}'. Detected {len(final_blocks)} blocks after normalization in {duration:.2f} seconds.",
-                    extra={"doc_filename": file.filename, "num_blocks_after_normalization": len(final_blocks), "duration_seconds": duration})
-        logger.info(f"Extracted {len(extracted_structured_tables)} markdown tables (including custom specs) and 0 structured tables.",
-                    extra={"doc_filename": file.filename, "num_markdown_tables": len(extracted_structured_tables), "num_structured_tables": 0})
-
->>>>>>> dd6123601b3b1df1e426d6eac04f58ebd5c6ba7f
         return JSONResponse({
             "status": "success",
             "message": "Layout detection completed and elements extracted successfully.",
@@ -437,7 +405,6 @@ async def detect_layout(file: UploadFile = File(...)):
             "detected_blocks_raw": final_blocks, # All detected blocks with coordinates, type etc.
             "original_filename": file.filename,
             "pdf_metadata": pdf_metadata # Add PDF metadata
-<<<<<<< HEAD
         })
 
     except Exception as e:
@@ -600,167 +567,3 @@ def structure_normalizer(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     logger.info(f"Structure normalization complete. Final block count: {len(final_blocks)}", extra={"final_block_count": len(final_blocks)})
     return final_blocks
-=======
-        })
-
-    except Exception as e:
-        logger.error(f"Error processing file for layout detection '{file.filename}': {e}",
-                     extra={"doc_filename": file.filename, "error_detail": str(e), "event": "layout_detection_failed"})
-        logger.error(traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"Failed to process document for layout detection: {e}")
-
-
-def format_key_value_group_as_markdown(key_value_pairs: List[Dict[str, Any]]) -> str:
-    """
-    Formats a list of key-value dictionaries into a Markdown table string.
-    Ensures keys/values are escaped for Markdown table compatibility.
-    """
-    if not key_value_pairs:
-        return ""
-
-    header = "| Parameter | Value |\n|---|---|\n"
-    rows = []
-    for item in key_value_pairs:
-        # Escape pipe characters within content to prevent breaking Markdown table format
-        param = item.get("parameter", "").replace('|', '\\|').strip()
-        value = item.get("value", "").replace('|', '\\|').strip()
-        rows.append(f"| {param} | {value} |")
-    
-    return header + "\n".join(rows)
-
-def structure_normalizer(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """
-    Applies post-processing rules to a list of detected blocks to improve
-    logical grouping, merge fragmented content, and reduce noise.
-    """
-    logger.info(f"Starting structure normalization for {len(blocks)} blocks.", extra={"initial_block_count": len(blocks)})
-    normalized_blocks = []
-    i = 0
-    while i < len(blocks):
-        current_block = blocks[i]
-        
-        # Rule 1: Merge fragmented text blocks (e.g., lines that should be one paragraph/item)
-        # This is a heuristic. Look for short, consecutive narrative/text blocks
-        # that appear to be fragments of a single logical item.
-        if current_block["type"] in ["narrative_text", "text"] and current_block["content"].strip():
-            merged_content = current_block["content"].strip()
-            merged_coords = list(current_block["coordinates"]) if current_block["coordinates"] else None
-            merged_page = current_block["page"]
-            
-            j = i + 1
-            while j < len(blocks):
-                next_block = blocks[j]
-                # Check for proximity (same page, close vertically) and similar type
-                if next_block["page"] == merged_page and \
-                   next_block["type"] in ["narrative_text", "text"] and \
-                   next_block["content"].strip():
-                    
-                    # Calculate vertical distance between current block's bottom and next block's top
-                    vertical_distance = 0
-                    if merged_coords and next_block["coordinates"]:
-                        vertical_distance = next_block["coordinates"][1] - merged_coords[3]
-                    
-                    # Heuristic for continuation: if current merged content doesn't end with sentence punctuation
-                    # AND the vertical distance is small (implies it's part of the same paragraph/item)
-                    # OR if the next line starts with a lowercase letter (strong indicator of continuation)
-                    if (not re.search(r'[.!?]$', merged_content) and vertical_distance < 20) or \
-                       (next_block["content"].strip() and next_block["content"].strip()[0].islower() and vertical_distance < 50): # More lenient for lowercase continuation
-                        
-                        merged_content += " " + next_block["content"].strip()
-                        # Update merged coordinates to encompass both blocks
-                        if next_block["coordinates"] and merged_coords:
-                            merged_coords[2] = max(merged_coords[2], next_block["coordinates"][2]) # Max X2
-                            merged_coords[3] = max(merged_coords[3], next_block["coordinates"][3]) # Max Y2
-                        j += 1
-                        logger.debug(f"Merged fragmented text block: '{current_block['content'][:30]}...' with '{next_block['content'][:30]}...'")
-                    else:
-                        break # Not a continuation
-                else:
-                    break # Not a merge candidate
-            
-            # Create a new block for the merged content
-            new_block = {
-                "id": str(uuid.uuid4()),
-                "type": "narrative_text", # Consolidated type for merged text
-                "content": merged_content,
-                "coordinates": merged_coords,
-                "page": merged_page,
-                "metadata": current_block["metadata"]
-            }
-            normalized_blocks.append(new_block)
-            i = j # Move index past merged blocks
-            continue # Continue to next iteration of outer loop
-
-        # Rule 2: Handle repetitive headers/noise (e.g., multiple "TECHNICAL SPECIFICATIONS")
-        # If a block is a title and its content is very similar to the previous title, skip it
-        if current_block["type"] == "title" and normalized_blocks and normalized_blocks[-1]["type"] == "title":
-            # Simple string comparison, could use fuzzy matching for robustness
-            if current_block["content"].strip().upper() == normalized_blocks[-1]["content"].strip().upper():
-                logger.debug(f"Skipping repetitive title: '{current_block['content'][:50]}...'")
-                i += 1
-                continue
-        
-        normalized_blocks.append(current_block)
-        i += 1
-    
-    # Rule 3: Bullet Point Normalization (post-processing on normalized_blocks)
-    final_blocks = []
-    for block in normalized_blocks:
-        if block["type"] == "list":
-            # Ensure consistent bullet format, remove leading numbers/noise
-            cleaned_lines = []
-            for line in block["content"].split('\n'):
-                line_strip = line.strip()
-                if not line_strip: continue
-                # Remove common list prefixes (1), a), -, *, l, I, •)
-                # FIX: Replaced '•' with its Unicode escape sequence '\u2022'
-                line_strip = re.sub(r'^\s*(\d+\)|\w+\)|\-|\*|\u2022|[lI])\s*', '', line_strip, flags=re.IGNORECASE)
-                # Add consistent markdown bullet
-                cleaned_lines.append(f"- {line_strip.strip()}")
-            if cleaned_lines:
-                block["content"] = "\n".join(cleaned_lines)
-                final_blocks.append(block)
-            else:
-                logger.debug(f"Skipping empty list block after normalization: {block['id']}")
-        elif block["type"] == "narrative_text" and re.match(r'^\s*(\d+\)|\w+\)|\-|\*|\u2022|[lI])\s*', block["content"].strip()):
-            # Catch narrative text that looks like a list item and convert it
-            cleaned_lines = []
-            for line in block["content"].split('\n'):
-                line_strip = line.strip()
-                if not line_strip: continue
-                # FIX: Replaced '•' with its Unicode escape sequence '\u2022'
-                line_strip = re.sub(r'^\s*(\d+\)|\w+\)|\-|\*|\u2022|[lI])\s*', '', line_strip, flags=re.IGNORECASE)
-                cleaned_lines.append(f"- {line_strip.strip()}")
-            if cleaned_lines:
-                block["type"] = "list" # Change type to list
-                block["content"] = "\n".join(cleaned_lines)
-                final_blocks.append(block)
-            else:
-                logger.debug(f"Skipping empty narrative text block after list normalization: {block['id']}")
-        else:
-            final_blocks.append(block)
-
-    # Merge split Markdown table rows into complete key-value pairs
-    for block in final_blocks:
-        if block["type"] in ["table", "custom_key_value_table"]:
-            lines = block["content"].split("\n")
-            fixed_rows = []
-            buffer = []
-            for line in lines:
-                # This regex checks for a line that starts and ends with a pipe and has no other pipes in between
-                if re.match(r'^\|\s*[^|]+\s*\|$', line):  # Single column row
-                    buffer.append(line.strip('|').strip())
-                elif buffer:
-                    row = " ".join(buffer)
-                    fixed_rows.append(f"| {row} | {line.strip('|').strip()} |")
-                    buffer = []
-                else:
-                    fixed_rows.append(line)
-            if buffer:
-                # If there's content in the buffer but no subsequent line to merge with, add it with a placeholder
-                fixed_rows.append(f"| {buffer[0]} | - |")
-            block["content"] = "\n".join(fixed_rows)
-
-    logger.info(f"Structure normalization complete. Final block count: {len(final_blocks)}", extra={"final_block_count": len(final_blocks)})
-    return final_blocks
->>>>>>> dd6123601b3b1df1e426d6eac04f58ebd5c6ba7f
