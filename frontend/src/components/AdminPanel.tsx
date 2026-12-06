@@ -24,6 +24,8 @@ const AdminPanel = ({ user }) => {
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   // State to store the total count of documents processed by the RAG system.
   const [totalDocuments, setTotalDocuments] = useState('N/A');
+  // Total user count for the stats card (kept separate from `users`, the real list on the Users tab).
+  const [totalUsers, setTotalUsers] = useState('N/A');
   // State to store the count of API calls made today, for analytics.
   const [apiCallsToday, setApiCallsToday] = useState('N/A');
   // State to store the number of active chat sessions.
@@ -42,7 +44,7 @@ const AdminPanel = ({ user }) => {
   // Each object contains a label, initial value, a placeholder change, an icon, and a color gradient.
   // The `value` property will be updated dynamically by fetched data.
   const statsCardsData = [
-    { label: 'Total Users', value: users.length.toLocaleString(), change: '+12%', icon: Users, color: 'from-blue-500 to-blue-600' },
+    { label: 'Total Users', value: totalUsers, change: '+12%', icon: Users, color: 'from-blue-500 to-blue-600' },
     { label: 'Documents Processed', value: totalDocuments, change: '+8%', icon: FileText, color: 'from-green-500 to-green-600' },
     { label: 'API Calls Today', value: apiCallsToday, change: '+23%', icon: Zap, color: 'from-purple-500 to-purple-600' },
     { label: 'Active Sessions', value: activeSessions, change: '+5%', icon: Globe, color: 'from-orange-500 to-orange-600' },
@@ -139,14 +141,15 @@ const AdminPanel = ({ user }) => {
       // Process User Count
       if (userCountResponse.ok) {
         const userCountData = await userCountResponse.json();
-        // Update the `users` state with a dummy array of the correct length to reflect total count in `statsCardsData`.
-        // The actual user list for the 'Users' tab is handled by `fetchUsers`.
-        setUsers(Array(userCountData.count).fill({}));
+        // Store only the count. (Previously this replaced `users` with blank placeholder objects, which
+        // overwrote the real list on the Users tab whenever this slower request finished last.)
+        setTotalUsers(userCountData.count.toLocaleString());
         // Update the value in the `statsCardsData` array (by direct modification or creating a new array).
         // For simplicity and direct update, we're modifying the `statsCardsData` array directly here.
         statsCardsData[0].value = userCountData.count.toLocaleString();
       } else {
         console.error("Failed to fetch user count:", await userCountResponse.json());
+        setTotalUsers('Error');
         statsCardsData[0].value = 'Error';
       }
 
@@ -198,7 +201,11 @@ const AdminPanel = ({ user }) => {
     } finally {
       setIsLoadingStats(false); // Reset loading state for stats.
     }
-  }, [API_BASE_URL, user, statsCardsData]); // Dependencies: `API_BASE_URL`, `user`, and `statsCardsData` (for direct updates).
+    // NOTE: `statsCardsData` must NOT be a dependency: it is a new array on every render, which made
+    // this callback change every render and re-triggered the fetch effect in an endless loop.
+    // The cards already read their values from state (users, totalDocuments, ...), so they stay up to date.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [API_BASE_URL, user]);
 
   // --- Effects for Tab-specific Data Loading ---
 
