@@ -3312,7 +3312,11 @@ def rerank_documents(query: str, documents: List[Dict], all_retrieved_embeddings
 
     # Filter primary reranked docs by threshold
     filtered_primary_reranked_docs = [doc for doc in primary_reranked_docs_with_scores if doc["score"] >= MIN_RERANK_SCORE_THRESHOLD]
-    
+    if primary_reranked_docs_with_scores:
+        logger.info("Primary rerank top scores (raw logits): " + ", ".join(
+            f"{d['score']:.2f} [{d['metadata'].get('source_file_name', '?')}]"
+            for d in primary_reranked_docs_with_scores[:5]))
+
     # Select top N for secondary reranking
     docs_for_secondary_reranking = filtered_primary_reranked_docs[:NUM_DOCS_FOR_SECOND_RERANK]
     logger.info(f"Selected {len(docs_for_secondary_reranking)} documents for secondary reranking.")
@@ -3378,7 +3382,9 @@ def rerank_documents(query: str, documents: List[Dict], all_retrieved_embeddings
         final_reranked_docs = secondary_reranked_docs_with_scores
     else:
         logger.info("Secondary reranker not available or no documents for secondary reranking. Using primary reranked documents as final.")
-        final_reranked_docs = filtered_primary_reranked_docs
+        # Keep the full ranked list so the soft-limit below can still fall back to the best doc
+        # when nothing clears the threshold.
+        final_reranked_docs = filtered_primary_reranked_docs or primary_reranked_docs_with_scores
 
     # Apply soft-filtering after final reranking
     filtered_final_reranked_docs = [doc for doc in final_reranked_docs if doc["score"] >= MIN_RERANK_SCORE_THRESHOLD]
@@ -4016,7 +4022,9 @@ def retrieve_context_from_vector_db(
         final_docs_for_reranking = filtered_docs 
 
         # Optional: Apply MMR on the filtered set if desired, using embeddings_for_reranking
-        if use_mmr and len(final_docs_for_reranking) > rerank_top_n:
+        # Only diversify when the pool is clearly larger than what the reranker can handle;
+        # on small pools MMR just drops relevant chunks before the reranker ever sees them.
+        if use_mmr and len(final_docs_for_reranking) > 2 * rerank_top_n:
             if callable(maximal_marginal_relevance):
                 logger.info(f"Applying ChromaDB's built-in MMR for diversity on filtered docs (factor: {MMR_DIVERSITY_FACTOR})...",
                             extra={"mmr_diversity_factor_value": MMR_DIVERSITY_FACTOR})
